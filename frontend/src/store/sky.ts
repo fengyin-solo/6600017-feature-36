@@ -1,7 +1,7 @@
 import { ref, computed } from 'vue'
 import { defineStore } from 'pinia'
 import { STARS, CONSTELLATIONS } from '../data/stars'
-import type { Star } from '../types'
+import type { Star, Constellation } from '../types'
 
 export const useSkyStore = defineStore('sky', () => {
   const viewDate = ref(new Date())
@@ -12,6 +12,7 @@ export const useSkyStore = defineStore('sky', () => {
   const showConstLines = ref(true)
   const showGrid = ref(true)
   const selectedStar = ref<Star | null>(null)
+  const selectedConstellation = ref<Constellation | null>(null)
   const searchQuery = ref('')
   const latitude = ref(39.9) // Beijing default
 
@@ -58,6 +59,12 @@ export const useSkyStore = defineStore('sky', () => {
     return colors[spectral] || '#ffffff'
   }
 
+  function findConstellationByStar(star: Star): Constellation | null {
+    const idx = STARS.indexOf(star)
+    if (idx === -1) return null
+    return CONSTELLATIONS.find(c => c.stars.includes(idx)) || null
+  }
+
   function selectStar(x: number, y: number, cx: number, cy: number, scale: number) {
     let closest: Star | null = null
     let minDist = 20
@@ -69,10 +76,21 @@ export const useSkyStore = defineStore('sky', () => {
     selectedStar.value = closest
   }
 
+  function selectConstellation(c: Constellation | null) {
+    selectedConstellation.value = c
+  }
+
+  function isStarInSelectedConstellation(star: Star): boolean {
+    if (!selectedConstellation.value) return false
+    const idx = STARS.indexOf(star)
+    return selectedConstellation.value.stars.includes(idx)
+  }
+
   return {
     viewDate, zoom, panX, panY, showLabels, showConstLines, showGrid,
-    selectedStar, searchQuery, latitude, localSiderealTime, filteredStars,
-    projectStar, starRadius, spectralColor, selectStar,
+    selectedStar, selectedConstellation, searchQuery, latitude, localSiderealTime, filteredStars,
+    projectStar, starRadius, spectralColor, selectStar, selectConstellation,
+    findConstellationByStar, isStarInSelectedConstellation,
     STARS, CONSTELLATIONS
   }
 })

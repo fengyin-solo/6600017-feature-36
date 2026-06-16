@@ -48,22 +48,60 @@
         </label>
       </div>
 
+      <!-- Constellation Info -->
+      <div v-if="store.selectedConstellation" class="bg-gray-800 rounded-xl p-3">
+        <div class="flex items-center justify-between">
+          <h3 class="text-cyan-400 font-bold">{{ store.selectedConstellation.nameCn }}</h3>
+          <button @click="store.selectConstellation(null)" class="text-gray-500 hover:text-gray-300 text-xs">✕</button>
+        </div>
+        <p class="text-xs text-cyan-200 mt-1">{{ store.selectedConstellation.name }}</p>
+        <div class="text-xs text-gray-300 mt-2 space-y-1">
+          <p>主星数: {{ store.selectedConstellation.stars.length }} 颗</p>
+          <p>连线数: {{ store.selectedConstellation.lines.length }} 条</p>
+          <p>包含恒星:</p>
+          <div class="pl-2 text-cyan-200">
+            <div v-for="idx in store.selectedConstellation.stars" :key="idx"
+              @click="store.selectedStar = store.STARS[idx]"
+              class="py-0.5 cursor-pointer hover:text-amber-400">
+              • {{ store.STARS[idx].name }}
+              <span class="text-gray-500">(mag {{ store.STARS[idx].mag }})</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- Star Info -->
       <div v-if="store.selectedStar" class="bg-gray-800 rounded-xl p-3">
-        <h3 class="text-amber-400 font-bold">{{ store.selectedStar.name }}</h3>
+        <div class="flex items-center justify-between">
+          <h3 class="text-amber-400 font-bold">{{ store.selectedStar.name }}</h3>
+          <button @click="store.selectedStar = null" class="text-gray-500 hover:text-gray-300 text-xs">✕</button>
+        </div>
         <div class="text-xs text-gray-300 mt-2 space-y-1">
           <p>赤经: {{ store.selectedStar.ra.toFixed(2) }}h</p>
           <p>赤纬: {{ store.selectedStar.dec.toFixed(2) }}°</p>
           <p>视星等: {{ store.selectedStar.mag }}</p>
           <p>光谱型: {{ store.selectedStar.spectral }}</p>
+          <p v-if="store.findConstellationByStar(store.selectedStar)"
+             class="text-cyan-300 cursor-pointer hover:underline pt-1"
+             @click="store.selectConstellation(store.findConstellationByStar(store.selectedStar))">
+            → 所属星座: {{ store.findConstellationByStar(store.selectedStar)?.nameCn }}
+          </p>
         </div>
       </div>
 
       <!-- Constellation list -->
       <div class="text-xs">
-        <h4 class="text-gray-400 mb-1">可见星座</h4>
-        <div v-for="c in store.CONSTELLATIONS" :key="c.name" class="py-1 text-gray-300">
-          {{ c.nameCn }} <span class="text-gray-500">({{ c.name }})</span>
+        <h4 class="text-gray-400 mb-1">可见星座（点击高亮）</h4>
+        <div v-for="c in store.CONSTELLATIONS" :key="c.name"
+          @click="store.selectConstellation(store.selectedConstellation?.name === c.name ? null : c)"
+          :class="[
+            'py-1.5 px-2 rounded cursor-pointer transition-colors mt-0.5',
+            store.selectedConstellation?.name === c.name
+              ? 'bg-cyan-900/60 text-cyan-300 border border-cyan-600/50'
+              : 'text-gray-300 hover:bg-gray-800'
+          ]">
+          <span class="font-medium">{{ c.nameCn }}</span>
+          <span class="text-gray-500 ml-1">({{ c.name }})</span>
         </div>
       </div>
 

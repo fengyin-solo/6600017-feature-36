@@ -4,12 +4,31 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, watch } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 import { useSkyStore } from '../store/sky'
 
 const store = useSkyStore()
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 let animId = 0
+
+function convexHull(points: [number, number][]): [number, number][] {
+  if (points.length < 3) return points
+  const cross = (o: [number, number], a: [number, number], b: [number, number]) =>
+    (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+  const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  const lower: [number, number][] = []
+  for (const p of sorted) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop()
+    lower.push(p)
+  }
+  const upper: [number, number][] = []
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const p = sorted[i]
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop()
+    upper.push(p)
+  }
+  return lower.slice(0, -1).concat(upper.slice(0, -1))
+}
 
 function draw() {
   const canvas = canvasRef.value
@@ -58,11 +77,58 @@ function draw() {
     }
   }
 
+  // selected constellation area fill (convex hull)
+  if (store.selectedConstellation) {
+    const pts: [number, number][] = []
+    for (const idx of store.selectedConstellation.stars) {
+      const star = store.STARS[idx]
+      const [x, y] = store.projectStar(star.ra, star.dec, cx, cy, scale)
+      if (x >= -500) pts.push([x, y])
+    }
+    if (pts.length >= 3) {
+      const hull = convexHull(pts)
+      const grad = ctx.createRadialGradient(
+        pts.reduce((s, p) => s + p[0], 0) / pts.length,
+        pts.reduce((s, p) => s + p[1], 0) / pts.length,
+        0,
+        pts.reduce((s, p) => s + p[0], 0) / pts.length,
+        pts.reduce((s, p) => s + p[1], 0) / pts.length,
+        Math.max(...pts.map(p => Math.hypot(p[0] - cx, p[1] - cy))) + 100
+      )
+      grad.addColorStop(0, 'rgba(0, 220, 255, 0.18)')
+      grad.addColorStop(1, 'rgba(0, 220, 255, 0.0)')
+      ctx.fillStyle = grad
+      ctx.beginPath()
+      hull.forEach((p, i) => i === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]))
+      ctx.closePath()
+      ctx.fill()
+
+      // dashed border outline
+      ctx.strokeStyle = 'rgba(0, 220, 255, 0.5)'
+      ctx.lineWidth = 2
+      ctx.setLineDash([8, 6])
+      ctx.beginPath()
+      hull.forEach((p, i) => i === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]))
+      ctx.closePath()
+      ctx.stroke()
+      ctx.setLineDash([])
+    }
+  }
+
   // constellation lines
   if (store.showConstLines) {
-    ctx.strokeStyle = 'rgba(100,180,255,0.4)'
-    ctx.lineWidth = 1.5
     for (const c of store.CONSTELLATIONS) {
+      const isSelected = store.selectedConstellation?.name === c.name
+      if (isSelected) {
+        ctx.strokeStyle = 'rgba(0, 220, 255, 0.95)'
+        ctx.lineWidth = 3.5
+        ctx.shadowColor = 'rgba(0, 220, 255, 0.8)'
+        ctx.shadowBlur = 10
+      } else {
+        ctx.strokeStyle = 'rgba(100,180,255,0.4)'
+        ctx.lineWidth = 1.5
+        ctx.shadowBlur = 0
+      }
       for (const [i, j] of c.lines) {
         const s1 = store.STARS[i], s2 = store.STARS[j]
         const [x1, y1] = store.projectStar(s1.ra, s1.dec, cx, cy, scale)
@@ -73,6 +139,7 @@ function draw() {
         ctx.lineTo(x2, y2)
         ctx.stroke()
       }
+      ctx.shadowBlur = 0
     }
   }
 
@@ -82,26 +149,72 @@ function draw() {
     if (x < -500 || x > w + 500 || y < -500 || y > h + 500) continue
     const radius = store.starRadius(star.mag)
     const color = store.spectralColor(star.spectral)
+    const isSelectedStar = store.selectedStar?.name === star.name
+    const isInSelectedConst = store.isStarInSelectedConstellation(star)
 
     // glow
-    const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius * 3)
-    gradient.addColorStop(0, color)
-    gradient.addColorStop(1, 'transparent')
+    let glowRadius = radius * 3
+    let glowAlpha = 1
+    if (isSelectedStar) {
+      glowRadius = radius * 7
+      glowAlpha = 1
+    } else if (isInSelectedConst) {
+      glowRadius = radius * 4.5
+      glowAlpha = 1
+    }
+    const glowColor = isSelectedStar
+      ? 'rgba(255, 190, 60,'
+      : isInSelectedConst
+        ? 'rgba(0, 220, 255,'
+        : color.replace(')', ',').slice(0, -1) + ','
+    const gradient = ctx.createRadialGradient(x, y, 0, x, y, glowRadius)
+    if (isSelectedStar || isInSelectedConst) {
+      gradient.addColorStop(0, glowColor + (glowAlpha * 0.9) + ')')
+      gradient.addColorStop(0.5, glowColor + (glowAlpha * 0.35) + ')')
+      gradient.addColorStop(1, glowColor + '0)')
+    } else {
+      gradient.addColorStop(0, color)
+      gradient.addColorStop(1, 'transparent')
+    }
     ctx.fillStyle = gradient
     ctx.beginPath()
-    ctx.arc(x, y, radius * 3, 0, Math.PI * 2)
+    ctx.arc(x, y, glowRadius, 0, Math.PI * 2)
     ctx.fill()
 
     // core
-    ctx.fillStyle = color
+    if (isSelectedStar) {
+      // selected single star: golden halo ring
+      ctx.strokeStyle = 'rgba(255, 200, 80, 0.95)'
+      ctx.lineWidth = 3
+      ctx.shadowColor = 'rgba(255, 180, 50, 0.9)'
+      ctx.shadowBlur = 15
+      ctx.beginPath()
+      ctx.arc(x, y, radius * 2.2, 0, Math.PI * 2)
+      ctx.stroke()
+      ctx.shadowBlur = 0
+      ctx.fillStyle = '#fff4c2'
+    } else if (isInSelectedConst) {
+      // star inside selected constellation: cyan tinted core
+      ctx.fillStyle = '#cffbff'
+    } else {
+      ctx.fillStyle = color
+    }
     ctx.beginPath()
-    ctx.arc(x, y, radius, 0, Math.PI * 2)
+    ctx.arc(x, y, isSelectedStar ? radius * 1.2 : radius, 0, Math.PI * 2)
     ctx.fill()
 
     // label
-    if (store.showLabels && star.mag < 2.5) {
-      ctx.fillStyle = 'rgba(200,200,255,0.7)'
-      ctx.font = `${10 * store.zoom}px system-ui`
+    if (store.showLabels && (star.mag < 2.5 || isSelectedStar || isInSelectedConst)) {
+      if (isSelectedStar) {
+        ctx.fillStyle = 'rgba(255, 200, 80, 1)'
+        ctx.font = `bold ${12 * store.zoom}px system-ui`
+      } else if (isInSelectedConst) {
+        ctx.fillStyle = 'rgba(120, 230, 255, 1)'
+        ctx.font = `bold ${11 * store.zoom}px system-ui`
+      } else {
+        ctx.fillStyle = 'rgba(200,200,255,0.7)'
+        ctx.font = `${10 * store.zoom}px system-ui`
+      }
       ctx.fillText(star.name, x + radius + 4, y + 4)
     }
   }
@@ -122,13 +235,23 @@ function draw() {
 
   // constellation labels
   if (store.showLabels) {
-    ctx.fillStyle = 'rgba(100,180,255,0.8)'
-    ctx.font = `bold ${12 * store.zoom}px system-ui`
     for (const c of store.CONSTELLATIONS) {
+      const isSelected = store.selectedConstellation?.name === c.name
+      if (isSelected) {
+        ctx.fillStyle = 'rgba(0, 240, 255, 1)'
+        ctx.font = `bold ${15 * store.zoom}px system-ui`
+        ctx.shadowColor = 'rgba(0, 220, 255, 0.9)'
+        ctx.shadowBlur = 8
+      } else {
+        ctx.fillStyle = 'rgba(100,180,255,0.8)'
+        ctx.font = `bold ${12 * store.zoom}px system-ui`
+        ctx.shadowBlur = 0
+      }
       const midStar = store.STARS[c.stars[0]]
       const [x, y] = store.projectStar(midStar.ra, midStar.dec, cx, cy, scale)
       if (x < -500) continue
       ctx.fillText(c.nameCn, x - 20, y - 15 * store.zoom)
+      ctx.shadowBlur = 0
     }
   }
 
@@ -143,6 +266,29 @@ function onClick(e: MouseEvent) {
   const cx = canvas.width / 2, cy = canvas.height / 2
   const scale = Math.min(canvas.width, canvas.height) * store.zoom
   store.selectStar(x, y, cx, cy, scale)
+  if (store.selectedStar) {
+    const c = store.findConstellationByStar(store.selectedStar)
+    if (c) store.selectConstellation(c)
+  } else {
+    let closestLineDist = 14
+    let hitConst = null
+    for (const c of store.CONSTELLATIONS) {
+      for (const [i, j] of c.lines) {
+        const s1 = store.STARS[i], s2 = store.STARS[j]
+        const [x1, y1] = store.projectStar(s1.ra, s1.dec, cx, cy, scale)
+        const [x2, y2] = store.projectStar(s2.ra, s2.dec, cx, cy, scale)
+        if (x1 < -500 || x2 < -500) continue
+        const A = x - x1, B = y - y1, C = x2 - x1, D = y2 - y1
+        const dot = A * C + B * D
+        const len2 = C * C + D * D
+        const t = Math.max(0, Math.min(1, len2 ? dot / len2 : 0))
+        const px = x1 + t * C, py = y1 + t * D
+        const d = Math.hypot(x - px, y - py)
+        if (d < closestLineDist) { closestLineDist = d; hitConst = c }
+      }
+    }
+    store.selectConstellation(hitConst)
+  }
 }
 
 function onWheel(e: WheelEvent) {
